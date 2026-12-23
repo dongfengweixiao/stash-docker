@@ -78,7 +78,8 @@ append_matrix_item() {
   local sha1="$4"
   local variant="$5"
   local dockerfile="$6"
-  local tags_csv="$7"
+  local tag_version="$7"
+  local tag_rolling="$8"
 
   MATRIX_JSON="$(jq -c \
     --arg channel "${channel}" \
@@ -87,7 +88,8 @@ append_matrix_item() {
     --arg sha1 "${sha1}" \
     --arg variant "${variant}" \
     --arg dockerfile "${dockerfile}" \
-    --arg tags "${tags_csv}" \
+    --arg tag_version "${tag_version}" \
+    --arg tag_rolling "${tag_rolling}" \
     '. + [{
       channel: $channel,
       release_tag: $release_tag,
@@ -95,7 +97,8 @@ append_matrix_item() {
       sha1: $sha1,
       variant: $variant,
       dockerfile: $dockerfile,
-      tags: $tags
+      tag_version: $tag_version,
+      tag_rolling: $tag_rolling
     }]' <<< "${MATRIX_JSON}")"
 }
 
@@ -117,19 +120,20 @@ enqueue_release() {
       exit 1
     fi
 
-    local immutable_tag="${DOCKERHUB_IMAGE}:${version}-${variant}"
-    local tags_csv="${immutable_tag}"
+    local tag_version="${version}-${variant}"
+    local tag_rolling=""
     if [ -n "${rolling_tag}" ]; then
-      tags_csv="${tags_csv},${DOCKERHUB_IMAGE}:${rolling_tag}-${variant}"
+      tag_rolling="${rolling_tag}-${variant}"
     fi
 
-    if [ "${FORCE_REBUILD}" != "true" ] && image_tag_exists "${immutable_tag}"; then
-      echo "Tag ${immutable_tag} already exists on Docker Hub; skipping." >&2
+    local immutable_ref="${DOCKERHUB_IMAGE}:${tag_version}"
+    if [ "${FORCE_REBUILD}" != "true" ] && image_tag_exists "${immutable_ref}"; then
+      echo "Tag ${tag_version} already exists on Docker Hub; skipping." >&2
       continue
     fi
 
-    echo "Queueing build: channel=${channel} variant=${variant} version=${version} tags=${tags_csv}" >&2
-    append_matrix_item "${channel}" "${release_tag}" "${version}" "${sha1}" "${variant}" "${dockerfile}" "${tags_csv}"
+    echo "Queueing build: channel=${channel} variant=${variant} version=${version} tags=${tag_version}${tag_rolling:+,${tag_rolling}}" >&2
+    append_matrix_item "${channel}" "${release_tag}" "${version}" "${sha1}" "${variant}" "${dockerfile}" "${tag_version}" "${tag_rolling}"
   done
 }
 

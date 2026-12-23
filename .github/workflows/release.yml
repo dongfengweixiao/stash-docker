@@ -76,11 +76,11 @@ jobs:
   build:
     name: Build & Push (${{ matrix.channel }} / ${{ matrix.variant }})
     needs: check
-    if: needs.check.outputs.has_updates == 'true'
+    if: needs.check.outputs.has_updates == 'true' && needs.check.outputs.matrix != ''
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.check.outputs.matrix) }}
+      matrix: ${{ fromJson(needs.check.outputs.matrix || '{"include":[]}') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -152,7 +152,9 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
-          tags: ${{ matrix.tags }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKERHUB_REPO }}:${{ matrix.tag_version }}
+            ${{ matrix.tag_rolling != '' && format('{0}/{1}:{2}', secrets.DOCKERHUB_USERNAME, env.DOCKERHUB_REPO, matrix.tag_rolling) || '' }}
           build-args: |
             STASH_RELEASE_TAG=${{ matrix.release_tag }}
             STASH_VERSION=${{ matrix.version }}
