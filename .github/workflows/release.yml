@@ -1,0 +1,163 @@
+name: Build and Publish Stash Docker Images
+
+on:
+  schedule:
+    # Poll upstream stashapp/stash every 6 hours (covers both stable releases and latest_develop)
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Release channel to check/build'
+        type: choice
+        default: auto
+        options:
+          - auto
+          - stable
+          - develop
+          - custom
+      custom_tag:
+        description: 'Specific stashapp/stash release tag (only used when mode=custom, e.g. v0.30.1)'
+        type: string
+        required: false
+        default: ''
+      variants:
+        description: 'Hardware acceleration variants to build'
+        type: choice
+        default: 'intel,nvidia'
+        options:
+          - 'intel,nvidia'
+          - 'intel'
+          - 'nvidia'
+      force_rebuild:
+        description: 'Rebuild and overwrite even if tags already exist on Docker Hub'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  DOCKERHUB_REPO: ${{ vars.DOCKERHUB_REPO || 'stash' }}
+  ALPINE_VERSION: ${{ vars.ALPINE_VERSION || 'latest' }}
+  CUDA_VERSION: ${{ vars.CUDA_VERSION || '12.8.0' }}
+  JELLYFIN_FFMPEG_PKG: ${{ vars.JELLYFIN_FFMPEG_PKG || 'jellyfin-ffmpeg7' }}
+
+jobs:
+  check:
+    name: Check Upstream Releases
+    runs-on: ubuntu-24.04
+    outputs:
+      has_updates: ${{ steps.upstream.outputs.has_updates }}
+      matrix: ${{ steps.upstream.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Check upstream releases and existing Docker Hub tags
+        id: upstream
+        env:
+          DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKERHUB_REPO }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODE: ${{ github.event.inputs.mode || 'auto' }}
+          CUSTOM_TAG: ${{ github.event.inputs.custom_tag || '' }}
+          VARIANTS: ${{ github.event.inputs.variants || 'intel,nvidia' }}
+          FORCE_REBUILD: ${{ github.event.inputs.force_rebuild || 'false' }}
+        run: |
+          chmod +x scripts/check-upstream.sh
+          ./scripts/check-upstream.sh
+
+  build:
+    name: Build & Push (${{ matrix.channel }} / ${{ matrix.variant }})
+    needs: check
+    if: needs.check.outputs.has_updates == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.check.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build image for verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: stash-verify:${{ matrix.variant }}
+          build-args: |
+            STASH_RELEASE_TAG=${{ matrix.release_tag }}
+            STASH_VERSION=${{ matrix.version }}
+            STASH_SHA1=${{ matrix.sha1 }}
+            ALPINE_VERSION=${{ env.ALPINE_VERSION }}
+            CUDA_VERSION=${{ env.CUDA_VERSION }}
+            JELLYFIN_FFMPEG_PKG=${{ env.JELLYFIN_FFMPEG_PKG }}
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.variant }}
+
+      - name: Smoke test image (stash, ffmpeg, venv)
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          docker run --rm -i -e VARIANT="${VARIANT}" --entrypoint sh "stash-verify:${{ matrix.variant }}" -seu <<'EOF'
+          echo "=== Stash Version ==="
+          stash --version
+
+          echo "=== FFmpeg Version ==="
+          ffmpeg -hide_banner -version | head -n 3
+
+          echo "=== Hardware Encoders ==="
+          if [ "${VARIANT}" = "intel" ]; then
+            ffmpeg -hide_banner -encoders | grep -E 'h264_(vaapi|qsv)'
+            command -v vainfo
+          else
+            ffmpeg -hide_banner -encoders | grep -E 'h264_nvenc'
+            test -x /usr/local/bin/patch.sh
+            test -x /usr/local/bin/docker-entrypoint.sh
+          fi
+
+          echo "=== Python Venv ==="
+          test "$(command -v python3)" = "/opt/venv/bin/python3"
+          test "$(command -v pip)" = "/opt/venv/bin/pip"
+          python3 -c '
+          import sys, importlib.metadata as m
+          import requests, lxml, cloudscraper, mechanicalsoup
+          assert sys.prefix == "/opt/venv", f"Unexpected sys.prefix: {sys.prefix}"
+          print("Python:", sys.version.split()[0], "stashapp-tools:", m.version("stashapp-tools"))
+          '
+          EOF
+
+      - name: Push image to Docker Hub
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ matrix.tags }}
+          build-args: |
+            STASH_RELEASE_TAG=${{ matrix.release_tag }}
+            STASH_VERSION=${{ matrix.version }}
+            STASH_SHA1=${{ matrix.sha1 }}
+            ALPINE_VERSION=${{ env.ALPINE_VERSION }}
+            CUDA_VERSION=${{ env.CUDA_VERSION }}
+            JELLYFIN_FFMPEG_PKG=${{ env.JELLYFIN_FFMPEG_PKG }}
+          cache-from: type=gha,scope=${{ matrix.variant }}

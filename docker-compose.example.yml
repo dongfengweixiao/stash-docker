@@ -1,0 +1,57 @@
+services:
+  # Intel iGPU / Arc (VA-API + oneVPL/QSV)
+  stash-intel:
+    image: <your-dockerhub-username>/stash:latest-intel
+    # Or track latest_develop:
+    # image: <your-dockerhub-username>/stash:develop-intel
+    container_name: stash-intel
+    restart: unless-stopped
+    ports:
+      - "9999:9999"
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      - TZ=Asia/Shanghai
+      - STASH_STASH=/data/
+      - STASH_GENERATED=/generated/
+      - STASH_METADATA=/metadata/
+      - STASH_CACHE=/cache/
+      # Optional: force modern Intel iHD driver
+      # - LIBVA_DRIVER_NAME=iHD
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./config:/root/.stash
+      - ./data:/data
+      - ./metadata:/metadata
+      - ./cache:/cache
+      - ./generated:/generated
+
+  # NVIDIA GPU (NVENC/CUDA + keylase nvidia-patch)
+  stash-nvidia:
+    image: <your-dockerhub-username>/stash:latest-nvidia
+    # Or track latest_develop:
+    # image: <your-dockerhub-username>/stash:develop-nvidia
+    container_name: stash-nvidia
+    restart: unless-stopped
+    ports:
+      - "9999:9999"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      - TZ=Asia/Shanghai
+      - STASH_STASH=/data/
+      - STASH_GENERATED=/generated/
+      - STASH_METADATA=/metadata/
+      - STASH_CACHE=/cache/
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./config:/root/.stash
+      - ./data:/data
+      - ./metadata:/metadata
+      - ./cache:/cache
+      - ./generated:/generated
