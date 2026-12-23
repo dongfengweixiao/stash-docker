@@ -43,11 +43,13 @@
 - `JELLYFIN_FFMPEG_PKG`：NVIDIA 镜像使用的 Jellyfin FFmpeg 包名（默认 `jellyfin-ffmpeg7`）
 
 ### 手动触发
-可在 GitHub Actions 页面点击 **Run workflow** 手动触发，支持参数：
-- `mode`：`auto`（同时检查正式版与 develop）/ `stable` / `develop` / `custom`
-- `custom_tag`：当 `mode=custom` 时指定历史版本（如 `v0.29.0`，不会覆盖 `latest-*`）
-- `variants`：`intel,nvidia` / `intel` / `nvidia`
-- `force_rebuild`：设为 `true` 可强制重建已存在的标签（例如升级基础镜像或 Dockerfile 后）
+可在 GitHub Actions 页面点击 **Run workflow** 手动触发：
+- **Build and Publish Stash Docker Images**（`.github/workflows/release.yml`）支持参数：
+  - `mode`：`auto`（同时检查正式版与 develop）/ `stable` / `develop` / `custom`
+  - `custom_tag`：当 `mode=custom` 时指定历史版本（如 `v0.29.0`，不会覆盖 `latest-*`）
+  - `variants`：`intel,nvidia` / `intel` / `nvidia`
+  - `force_rebuild`：设为 `true` 可强制重建已存在的标签（例如升级基础镜像或 Dockerfile 后）
+- **Sync Docker Hub Overview**（`.github/workflows/dockerhub-overview.yml`）：推送对 `DOCKERHUB.md` 的修改到 `main` 时自动同步更新 Docker Hub Overview 页面（自动将模板中的 `<dockerhub-user>/stash` 替换为实际镜像名），也支持手动触发。
 
 ---
 

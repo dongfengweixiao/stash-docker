@@ -1,0 +1,50 @@
+name: Sync Docker Hub Overview
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'DOCKERHUB.md'
+      - '.github/workflows/dockerhub-overview.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  DOCKERHUB_REPO: ${{ vars.DOCKERHUB_REPO || 'stash' }}
+
+jobs:
+  sync-overview:
+    name: Update Docker Hub Description
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Render Docker Hub overview with actual image name
+        env:
+          DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKERHUB_REPO }}
+        run: |
+          python3 -c '
+          import os, pathlib, sys
+          image = os.environ["DOCKERHUB_IMAGE"]
+          src = pathlib.Path("DOCKERHUB.md").read_text(encoding="utf-8")
+          rendered = src.replace("<dockerhub-user>/stash", image)
+          data = rendered.encode("utf-8")
+          if len(data) > 25000:
+              sys.exit(f"ERROR: Rendered DOCKERHUB.md is {len(data)} bytes (Docker Hub limit is 25000 bytes)")
+          pathlib.Path("DOCKERHUB.rendered.md").write_bytes(data)
+          print(f"Rendered DOCKERHUB.rendered.md ({len(data)} bytes)")
+          '
+
+      - name: Push description to Docker Hub
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKERHUB_REPO }}
+          short-description: "Stash with Intel VA-API/QSV & NVIDIA NVENC/CUDA HWAccel + Python venv (Stable & Develop)"
+          readme-filepath: ./DOCKERHUB.rendered.md
